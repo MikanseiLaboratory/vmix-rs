@@ -136,7 +136,7 @@ let client = HttpVmixClient::new("127.0.0.1:8088".parse()?, Duration::from_secs(
 let replay = client.get_replay_state().await?;
 println!("channel mode: {}", replay.channel_mode);
 if let Some(channel) = replay.channel_by_name("A") {
-    println!("A playing: {:?} at {}", channel.playing, channel.timecode.unwrap_or_default());
+    println!("A playing: {:?} at {}", channel.playing, channel.timecode.as_deref().unwrap_or_default());
 }
 
 let events = client.get_replay_events().await?;
@@ -150,11 +150,22 @@ for event in events.events() {
 Over TCP the same data is available through the new commands:
 
 ```rust,ignore
-use vmix_rs::commands::SendCommand;
+use std::time::Duration;
+use vmix_rs::commands::RecvCommand;
 
+// vMix 30 greets the connection with VERSION, so drain it first.
 api.request_replay_xml()?;
+let replay = match api.try_receive_command(Duration::from_secs(5))? {
+    RecvCommand::REPLAYXML(xml) => vmix_core::replay_from_str(&xml.body)?,
+    other => panic!("unexpected {other:?}"),
+};
+
+// The events document works the same way.
 api.request_replay_events_xml()?;
-// Responses arrive as RecvCommand::REPLAYXML / RecvCommand::REPLAYEVENTSXML
+let events = match api.try_receive_command(Duration::from_secs(5))? {
+    RecvCommand::REPLAYEVENTSXML(xml) => vmix_core::replay_events_from_str(&xml.body)?,
+    other => panic!("unexpected {other:?}"),
+};
 ```
 
 ## Examples

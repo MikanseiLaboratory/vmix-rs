@@ -305,6 +305,10 @@ pub struct Replay {
     #[serde(rename = "channel", default)]
     pub channel: Vec<ReplayChannel>,
 
+    /// Camera angles with their sync offset in frames.
+    #[serde(rename = "camera", default)]
+    pub cameras: Vec<ReplayCamera>,
+
     // 属性
     #[serde(rename = "@live", default)]
     pub live: Option<String>,
@@ -381,6 +385,18 @@ pub struct ReplayChannel {
 
     #[serde(rename = "tag", default)]
     pub tag: Option<String>,
+}
+
+/// One camera angle of a Replay session
+/// (`<camera number="1" syncFrames="0"/>`).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ReplayCamera {
+    #[serde(rename = "@number")]
+    pub number: String,
+
+    /// Offset applied to this angle when it is synchronised.
+    #[serde(rename = "@syncFrames", default)]
+    pub sync_frames: Option<String>,
 }
 
 /// Root element of the Replay Events API (`<events>`).
@@ -802,6 +818,9 @@ mod tests {
             <nowTimecode>2026-12-02T00:48:12.478</nowTimecode>
             <channel name="A"><events>2</events><playing>True</playing><camera>2</camera><clips>01/01</clips><remaining>00:00.80</remaining><id>0002</id><in>+00:02.28</in><out>+00:01.48</out><timecode>02:10:23.03</timecode><speed>100%</speed><tag>-</tag></channel>
             <channel name="B"><events>1</events><playing>False</playing><camera>1</camera><clips /><remaining /><id /><in /><out /><timecode>00:00:00.00</timecode><speed>100%</speed><tag /></channel>
+            <camera number="1" syncFrames="0" />
+            <camera number="2" syncFrames="4" />
+            <camera number="3" syncFrames="0" />
         </replay>"#;
 
         let replay: Replay = from_str(xml).expect("recording replay should parse");
@@ -815,6 +834,9 @@ mod tests {
         assert_eq!(channel_a.id.as_deref(), Some("0002"));
         assert_eq!(channel_a.in_point.as_deref(), Some("+00:02.28"));
         assert_eq!(channel_b_clips(&replay), Some(""));
+        assert_eq!(replay.cameras.len(), 3);
+        assert_eq!(replay.cameras[1].number, "2");
+        assert_eq!(replay.cameras[1].sync_frames.as_deref(), Some("4"));
     }
 
     fn channel_b_clips(replay: &Replay) -> Option<&str> {

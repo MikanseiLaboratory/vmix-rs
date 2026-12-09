@@ -444,7 +444,8 @@ mod tests {
         for name in ["SetOutput5", "SetOutput6", "SetOutput7", "SetOutput8"] {
             let shortcut = find(name).unwrap_or_else(|| panic!("missing {name}"));
             assert_eq!(shortcut.category, "Output");
-            // Value, Input, Mix — same shape as SetOutput1..4.
+            // Value, Input, Mix — same shape as SetOutput2..4
+            // (the reference has no SetOutput1 entry).
             assert_eq!(
                 shortcut.parameters,
                 vec![Parameter::Value, Parameter::Input, Parameter::Mix]

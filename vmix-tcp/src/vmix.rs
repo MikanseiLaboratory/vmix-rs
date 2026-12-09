@@ -273,6 +273,9 @@ impl VmixApi {
     }
 
     /// Request the current Replay session XML (`REPLAYXML`, vMix 30+)
+    ///
+    /// The answer arrives as [`RecvCommand::REPLAYXML`]. On vMix 30 the
+    /// connection greets with `VERSION`, so drain that event first.
     pub fn request_replay_xml(&self) -> Result<()> {
         self.send_command(SendCommand::REPLAYXML)
     }
@@ -285,6 +288,8 @@ impl VmixApi {
     }
 
     /// Request the Replay events XML (`REPLAYEVENTSXML`, vMix 30+)
+    ///
+    /// The answer arrives as [`RecvCommand::REPLAYEVENTSXML`].
     pub fn request_replay_events_xml(&self) -> Result<()> {
         self.send_command(SendCommand::REPLAYEVENTSXML)
     }
