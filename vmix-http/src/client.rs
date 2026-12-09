@@ -7,7 +7,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 use urlencoding::encode;
-use vmix_core::Vmix;
+use vmix_core::{Replay, ReplayEvents, Vmix};
 use vmix_tcp::{InputNumber, TallyData};
 
 #[derive(Debug, Clone)]
@@ -89,9 +89,13 @@ impl HttpVmixClient {
 
         // Check status code
         if !(200..300).contains(&response.status_code()) {
+            let body = String::from_utf8_lossy(response.body_bytes().unwrap_or_default())
+                .trim()
+                .to_string();
             return Err(anyhow::anyhow!(
-                "HTTP request failed with status: {}",
-                response.status_code()
+                "HTTP request failed with status: {}: {}",
+                response.status_code(),
+                body
             ));
         }
 
@@ -116,6 +120,24 @@ impl HttpVmixClient {
         let xml_text = String::from_utf8(body)?;
         let vmix_data: Vmix = vmix_core::from_str(&xml_text)?;
         Ok(vmix_data)
+    }
+
+    /// Get the current Replay session state (`/ReplayAPI/`, vMix 30+)
+    pub async fn get_replay_state(&self) -> Result<Replay> {
+        let body = self.send_request("/ReplayAPI", &HashMap::new()).await?;
+        let xml_text = String::from_utf8(body)?;
+        let replay = vmix_core::replay_from_str(&xml_text)?;
+        Ok(replay)
+    }
+
+    /// Get every event of the current Replay session (`/ReplayEventsAPI/`, vMix 30+)
+    pub async fn get_replay_events(&self) -> Result<ReplayEvents> {
+        let body = self
+            .send_request("/ReplayEventsAPI", &HashMap::new())
+            .await?;
+        let xml_text = String::from_utf8(body)?;
+        let events = vmix_core::replay_events_from_str(&xml_text)?;
+        Ok(events)
     }
 
     pub async fn get_tally_data(&self) -> Result<HashMap<InputNumber, TallyData>> {
@@ -243,6 +265,14 @@ impl VmixApiClient for HttpVmixClient {
         self.get_xml_state().await
     }
 
+    async fn get_replay_state(&self) -> Result<Replay> {
+        self.get_replay_state().await
+    }
+
+    async fn get_replay_events(&self) -> Result<ReplayEvents> {
+        self.get_replay_events().await
+    }
+
     async fn get_tally_data(&self) -> Result<HashMap<InputNumber, TallyData>> {
         self.get_tally_data().await
     }
@@ -257,5 +287,65 @@ impl VmixApiClient for HttpVmixClient {
 
     async fn get_preview_input(&self) -> Result<InputNumber> {
         self.get_preview_input().await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    /// Serve a single canned HTTP/1.1 response and return the bound port.
+    fn serve_once(status: u16, body: &'static str) -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let response = format!(
+            "HTTP/1.1 {status} X\r\nContent-Type: text/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().expect("accept");
+            let mut buffer = [0u8; 2048];
+            let _ = socket.read(&mut buffer);
+            socket.write_all(response.as_bytes()).expect("write");
+            socket.flush().expect("flush");
+        });
+        port
+    }
+
+    fn client(port: u16) -> HttpVmixClient {
+        HttpVmixClient::new_with_host_port("127.0.0.1", port, Duration::from_secs(5))
+    }
+
+    #[tokio::test]
+    async fn reads_replay_state() {
+        let body = include_str!("../../vmix-core/tests/fixtures/v30_replay_api.xml");
+        let port = serve_once(200, body);
+        let replay = client(port).get_replay_state().await.expect("replay");
+        assert_eq!(replay.channel_mode, "AB");
+        assert_eq!(
+            replay.channel_by_name("A").map(|c| c.name.as_str()),
+            Some("A")
+        );
+    }
+
+    #[tokio::test]
+    async fn reads_replay_events() {
+        let body = include_str!("../../vmix-core/tests/fixtures/v30_replay_events_api.xml");
+        let port = serve_once(200, body);
+        let events = client(port).get_replay_events().await.expect("events");
+        assert_eq!(events.list.len(), 20);
+    }
+
+    #[tokio::test]
+    async fn reports_replay_input_missing() {
+        let port = serve_once(500, "Replay Input not found");
+        let error = client(port)
+            .get_replay_state()
+            .await
+            .expect_err("no replay input");
+        assert!(error.to_string().contains("500"));
+        assert!(error.to_string().contains("Replay Input not found"));
     }
 }
