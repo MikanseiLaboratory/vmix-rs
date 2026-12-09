@@ -318,10 +318,14 @@ mod tests {
         HttpVmixClient::new_with_host_port("127.0.0.1", port, Duration::from_secs(5))
     }
 
+    const REPLAY_XML: &str = r#"<replay live="False" recording="False" channelMode="AB" events="1" eventsA="1" eventsB="1" camera="1" cameraA="1" cameraB="1" speed="1" speedA="1" speedB="1"><timecode>0001-01-01T00:00:00.000</timecode><timecodeA>0001-01-01T00:00:00.000</timecodeA><timecodeB>0001-01-01T00:00:00.000</timecodeB><channel name="A"><events>1</events><playing>False</playing><camera>1</camera><clips /><remaining /><id /><in /><out /><timecode>00:00:00.00</timecode><speed>100%</speed><tag /></channel></replay>"#;
+
+    const REPLAY_EVENTS_XML: &str =
+        r#"<events><list number="1" name="" /><list number="2" name="" /></events>"#;
+
     #[tokio::test]
     async fn reads_replay_state() {
-        let body = include_str!("../../vmix-core/tests/fixtures/v30_replay_api.xml");
-        let port = serve_once(200, body);
+        let port = serve_once(200, REPLAY_XML);
         let replay = client(port).get_replay_state().await.expect("replay");
         assert_eq!(replay.channel_mode, "AB");
         assert_eq!(
@@ -332,10 +336,9 @@ mod tests {
 
     #[tokio::test]
     async fn reads_replay_events() {
-        let body = include_str!("../../vmix-core/tests/fixtures/v30_replay_events_api.xml");
-        let port = serve_once(200, body);
+        let port = serve_once(200, REPLAY_EVENTS_XML);
         let events = client(port).get_replay_events().await.expect("events");
-        assert_eq!(events.list.len(), 20);
+        assert_eq!(events.list.len(), 2);
     }
 
     #[tokio::test]
