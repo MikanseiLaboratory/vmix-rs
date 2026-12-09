@@ -102,6 +102,10 @@ pub enum RecvCommand {
     ACTS(ActivatorsResponse),
     XML(XMLResponse),
     XMLTEXT(XMLTextResponse),
+    REPLAYXML(XMLResponse),
+    REPLAYXMLTEXT(XMLTextResponse),
+    REPLAYEVENTSXML(XMLResponse),
+    REPLAYEVENTSXMLTEXT(XMLTextResponse),
     SUBSCRIBE(SubscribeResponse),
     UNSUBSCRIBE(UnsubscribeResponse),
     QUIT,
@@ -114,6 +118,14 @@ pub enum SendCommand {
     ACTS(String, Option<usize>),
     XML,
     XMLTEXT(String),
+    /// Current Replay session state (vMix 30+).
+    REPLAYXML,
+    /// XPath lookup against the Replay XML (vMix 30+).
+    REPLAYXMLTEXT(String),
+    /// All events and camera descriptions of the Replay session (vMix 30+).
+    REPLAYEVENTSXML,
+    /// XPath lookup against the Replay Events XML (vMix 30+).
+    REPLAYEVENTSXMLTEXT(String),
     SUBSCRIBE(SUBSCRIBECommand),
     UNSUBSCRIBE(SUBSCRIBECommand),
     QUIT,
@@ -179,6 +191,12 @@ impl From<SendCommand> for Vec<u8> {
             }
             SendCommand::XML => "XML\r\n".as_bytes().to_vec(),
             SendCommand::XMLTEXT(path) => format!("XMLTEXT {}\r\n", path).into_bytes(),
+            SendCommand::REPLAYXML => "REPLAYXML\r\n".as_bytes().to_vec(),
+            SendCommand::REPLAYXMLTEXT(path) => format!("REPLAYXMLTEXT {}\r\n", path).into_bytes(),
+            SendCommand::REPLAYEVENTSXML => "REPLAYEVENTSXML\r\n".as_bytes().to_vec(),
+            SendCommand::REPLAYEVENTSXMLTEXT(path) => {
+                format!("REPLAYEVENTSXMLTEXT {}\r\n", path).into_bytes()
+            }
             SendCommand::SUBSCRIBE(command) => format!("SUBSCRIBE {}\r\n", command).into_bytes(),
             SendCommand::UNSUBSCRIBE(command) => {
                 format!("UNSUBSCRIBE {}\r\n", command).into_bytes()
@@ -239,7 +257,11 @@ impl TryFrom<&mut TcpStream> for RecvCommand {
         let command = commands
             .first()
             .ok_or_else(|| anyhow::anyhow!("Empty command"))?;
-        let status: Status = commands.get(1).unwrap().to_owned().into();
+        let status: Status = commands
+            .get(1)
+            .ok_or_else(|| anyhow::anyhow!("Missing status in response: {:?}", value))?
+            .to_owned()
+            .into();
         let body: Option<String> = commands.get(2).cloned();
         match command.as_str() {
             // Example Response: TALLY OK 0121...\r\n
@@ -273,51 +295,22 @@ impl TryFrom<&mut TcpStream> for RecvCommand {
             Example Response: XML 37\r\n
             <vmix><version>x.x.x.x</version></vmix>
             */
-            "XML" => {
-                if let Length(len) = &status {
-                    // Read exact number of bytes with timeout handling
-                    let mut xml_buffer = vec![0u8; *len as usize];
-                    let mut bytes_read = 0;
-                    let start_time = std::time::Instant::now();
-                    let read_timeout = Duration::from_secs(5); // 5 second timeout for XML reads
-
-                    while bytes_read < xml_buffer.len() {
-                        match stream.read(&mut xml_buffer[bytes_read..]) {
-                            Ok(0) => {
-                                // EOF reached before reading all expected bytes
-                                return Err(anyhow::anyhow!(std::io::Error::new(
-                                    std::io::ErrorKind::ConnectionAborted,
-                                    "connection aborted"
-                                )));
-                            }
-                            Ok(n) => {
-                                bytes_read += n;
-                            }
-                            Err(e) => match e.kind() {
-                                std::io::ErrorKind::WouldBlock => {
-                                    // Non-blocking read would block, check timeout
-                                    if start_time.elapsed() > read_timeout {
-                                        return Err(anyhow::anyhow!("XML read timeout"));
-                                    }
-                                    std::thread::sleep(Duration::from_millis(1));
-                                    continue;
-                                }
-                                std::io::ErrorKind::ConnectionAborted
-                                | std::io::ErrorKind::ConnectionReset
-                                | std::io::ErrorKind::UnexpectedEof => {
-                                    return Err(anyhow::anyhow!(e));
-                                }
-                                _ => return Err(anyhow::anyhow!(e)),
-                            },
-                        }
-                    }
-
-                    let xml = String::from_utf8(xml_buffer)?.trim_end().to_string();
-                    return Ok(Self::XML(XMLResponse { status, body: xml }));
-                }
-                Err(anyhow::anyhow!("Failed to read XML"))
-            }
+            "XML" => read_xml_body(stream, status).map(Self::XML),
             "XMLTEXT" => Ok(Self::XMLTEXT(XMLTextResponse { status, body })),
+            /*
+            Example Response: REPLAYXML 17\r\n
+            <replay></replay>
+            */
+            "REPLAYXML" => read_xml_body(stream, status).map(Self::REPLAYXML),
+            "REPLAYXMLTEXT" => Ok(Self::REPLAYXMLTEXT(XMLTextResponse { status, body })),
+            /*
+            Example Response: REPLAYEVENTSXML 48\r\n
+            <events><list index="0" name=""></list></events>
+            */
+            "REPLAYEVENTSXML" => read_xml_body(stream, status).map(Self::REPLAYEVENTSXML),
+            "REPLAYEVENTSXMLTEXT" => {
+                Ok(Self::REPLAYEVENTSXMLTEXT(XMLTextResponse { status, body }))
+            }
             "SUBSCRIBE" => Ok(Self::SUBSCRIBE(SubscribeResponse { status, body })),
             "UNSUBSCRIBE" => Ok(Self::UNSUBSCRIBE(UnsubscribeResponse { status, body })),
             "QUIT" => Ok(Self::QUIT), // No body
@@ -327,5 +320,151 @@ impl TryFrom<&mut TcpStream> for RecvCommand {
             })),
             _ => Err(anyhow::anyhow!("No matching command found: {:?}", command)),
         }
+    }
+}
+
+/// Read a length-prefixed XML body as sent by `XML`, `REPLAYXML` and
+/// `REPLAYEVENTSXML`.
+fn read_xml_body(stream: &mut TcpStream, status: Status) -> anyhow::Result<XMLResponse> {
+    let Status::Length(len) = &status else {
+        return Err(anyhow::anyhow!(
+            "Expected a length-prefixed XML response, got {:?}",
+            status
+        ));
+    };
+
+    // Read exact number of bytes with timeout handling
+    let mut xml_buffer = vec![0u8; *len as usize];
+    let mut bytes_read = 0;
+    let start_time = std::time::Instant::now();
+    let read_timeout = Duration::from_secs(5); // 5 second timeout for XML reads
+
+    while bytes_read < xml_buffer.len() {
+        match stream.read(&mut xml_buffer[bytes_read..]) {
+            Ok(0) => {
+                // EOF reached before reading all expected bytes
+                return Err(anyhow::anyhow!(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionAborted,
+                    "connection aborted"
+                )));
+            }
+            Ok(n) => {
+                bytes_read += n;
+            }
+            Err(e) => match e.kind() {
+                std::io::ErrorKind::WouldBlock => {
+                    // Non-blocking read would block, check timeout
+                    if start_time.elapsed() > read_timeout {
+                        return Err(anyhow::anyhow!("XML read timeout"));
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                    continue;
+                }
+                std::io::ErrorKind::ConnectionAborted
+                | std::io::ErrorKind::ConnectionReset
+                | std::io::ErrorKind::UnexpectedEof => {
+                    return Err(anyhow::anyhow!(e));
+                }
+                _ => return Err(anyhow::anyhow!(e)),
+            },
+        }
+    }
+
+    let xml = String::from_utf8(xml_buffer)?.trim_end().to_string();
+    Ok(XMLResponse { status, body: xml })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::net::TcpListener;
+
+    /// Feed `response` through a loopback socket and parse it.
+    fn parse(response: String) -> RecvCommand {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().expect("accept");
+            socket.write_all(response.as_bytes()).expect("write");
+        });
+        let mut stream = TcpStream::connect(addr).expect("connect");
+        RecvCommand::try_from(&mut stream).expect("parse")
+    }
+
+    #[test]
+    fn encodes_replay_commands() {
+        assert_eq!(Vec::<u8>::from(SendCommand::REPLAYXML), b"REPLAYXML\r\n");
+        assert_eq!(
+            Vec::<u8>::from(SendCommand::REPLAYEVENTSXML),
+            b"REPLAYEVENTSXML\r\n"
+        );
+        assert_eq!(
+            Vec::<u8>::from(SendCommand::REPLAYXMLTEXT(
+                "replay/@channelMode".to_string()
+            )),
+            b"REPLAYXMLTEXT replay/@channelMode\r\n"
+        );
+        assert_eq!(
+            Vec::<u8>::from(SendCommand::REPLAYEVENTSXMLTEXT(
+                "events/list[1]/@name".to_string()
+            )),
+            b"REPLAYEVENTSXMLTEXT events/list[1]/@name\r\n"
+        );
+    }
+
+    #[test]
+    fn parses_replay_xml_response() {
+        let body = r#"<replay live="False" channelMode="AB"></replay>"#;
+        let response = format!("REPLAYXML {}\r\n{}", body.len(), body);
+        match parse(response) {
+            RecvCommand::REPLAYXML(response) => {
+                assert!(matches!(response.status, Status::Length(_)));
+                assert_eq!(response.body, body);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_replay_events_xml_response() {
+        let body = r#"<events><list number="1" name="" /></events>"#;
+        let response = format!("REPLAYEVENTSXML {}\r\n{}", body.len(), body);
+        match parse(response) {
+            RecvCommand::REPLAYEVENTSXML(response) => assert_eq!(response.body, body),
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_replay_xml_text_responses() {
+        match parse("REPLAYXMLTEXT OK AB\r\n".to_string()) {
+            RecvCommand::REPLAYXMLTEXT(response) => {
+                assert_eq!(response.body.as_deref(), Some("AB"));
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+        match parse("REPLAYEVENTSXMLTEXT OK 1\r\n".to_string()) {
+            RecvCommand::REPLAYEVENTSXMLTEXT(response) => {
+                assert_eq!(response.body.as_deref(), Some("1"));
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn surfaces_replay_error_responses() {
+        // vMix answers with `ER` when no Replay input is running, so the body
+        // reader must fail instead of returning an empty document.
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().expect("accept");
+            socket
+                .write_all(b"REPLAYXML ER Unknown Error\r\n")
+                .expect("write");
+        });
+        let mut stream = TcpStream::connect(addr).expect("connect");
+        assert!(RecvCommand::try_from(&mut stream).is_err());
     }
 }
