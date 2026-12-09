@@ -23,13 +23,13 @@ This library is organized into separate crates for different use cases:
 ```toml
 [dependencies]
 # Both TCP and HTTP support
-vmix-rs = { version = "0.2.3", features = ["full"] }
+vmix-rs = { version = "0.3.0", features = ["full"] }
 
 # TCP only
-vmix-rs = { version = "0.2.3", features = ["tcp"] }
+vmix-rs = { version = "0.3.0", features = ["tcp"] }
 
 # HTTP only
-vmix-rs = { version = "0.2.3", features = ["http"] }
+vmix-rs = { version = "0.3.0", features = ["http"] }
 ```
 
 ### WebAssembly
@@ -37,7 +37,7 @@ vmix-rs = { version = "0.2.3", features = ["http"] }
 ```toml
 [dependencies]
 # With XML parsing support
-vmix-core = { version = "0.2.3", features = ["xml"] }
+vmix-core = { version = "0.3.0", features = ["xml"] }
 ```
 
 ### Embedded Systems (no_std)
@@ -45,10 +45,10 @@ vmix-core = { version = "0.2.3", features = ["xml"] }
 ```toml
 [dependencies]
 # Struct definitions only (lightweight)
-vmix-core = "0.2.3"
+vmix-core = "0.3.0"
 
 # With XML parsing (if needed)
-vmix-core = { version = "0.2.3", features = ["xml"] }
+vmix-core = { version = "0.3.0", features = ["xml"] }
 ```
 
 ## Usage
@@ -101,6 +101,62 @@ fn parse_vmix_xml(xml: &str) -> Result<Vmix, quick_xml::DeError> {
 }
 ```
 
+## vMix 30 support
+
+Version 0.3.0 targets vMix 30 and covers everything vMix 30 added to the
+developer APIs. Everything below was verified against a live
+vMix Pro 30.0.0.25 instance.
+
+- **Replay API** — new `GET /ReplayAPI/` endpoint and `REPLAYXML` /
+  `REPLAYXMLTEXT` TCP commands. Parsed into `Replay` / `ReplayChannel`.
+- **Replay Events API** — new `GET /ReplayEventsAPI/` endpoint and
+  `REPLAYEVENTSXML` / `REPLAYEVENTSXMLTEXT` TCP commands. Parsed into
+  `ReplayEvents` / `ReplayEvent`, covering the 20 event lists.
+- **Replay capacity** — channels A–D and up to 16 camera angles
+  (`ReplayDCamera16`), 20 event lists (`ReplaySelectEvents20`).
+- **Outputs 5–8** — `SetOutput5`..`SetOutput8` shortcuts and outputs 1–8 in
+  the `<outputs>` element, including the new `omt` attribute.
+- **16 overlay slots** in the state XML (still 8 assignable overlays).
+- **New shortcuts** — `ReplaySelectEventsByID`, `ReplaySetEventCamerasByID`,
+  `ReplayExportAllEvents`, `ReplayJumpFramesAccelerated*`, `OMTPreviewOn`/`Off`,
+  `SetMasterGain`/`SetBus*Gain`, `ColorCorrection*`, `SetLayerDynamic`,
+  `SetProductionClock*` and more. The embedded catalog now holds all 894
+  functions from the vMix 30 Shortcut Function Reference.
+- **TCP greeting** — vMix 30 sends `VERSION OK <version>` immediately after the
+  connection is established. It surfaces as `RecvCommand::VERSION`, so readers
+  must tolerate an unsolicited event before the first response.
+
+```rust,ignore
+use vmix_rs::HttpVmixClient;
+use std::time::Duration;
+
+# async fn example() -> anyhow::Result<()> {
+let client = HttpVmixClient::new("127.0.0.1:8088".parse()?, Duration::from_secs(5));
+
+let replay = client.get_replay_state().await?;
+println!("channel mode: {}", replay.channel_mode);
+if let Some(channel) = replay.channel_by_name("A") {
+    println!("A playing: {:?} at {}", channel.playing, channel.timecode.unwrap_or_default());
+}
+
+let events = client.get_replay_events().await?;
+for event in events.events() {
+    println!("{}: {} -> {}", event.id, event.in_point, event.out_point);
+}
+# Ok(())
+# }
+```
+
+Over TCP the same data is available through the new commands:
+
+```rust,ignore
+use vmix_rs::commands::SendCommand;
+
+api.request_replay_xml()?;
+api.request_replay_events_xml()?;
+// Responses arrive as RecvCommand::REPLAYXML / RecvCommand::REPLAYEVENTSXML
+```
+
 ## Examples
 
 ```bash
@@ -113,6 +169,11 @@ cargo run --example http_example --features http
 # TCP/HTTP comparison
 cargo run --example tcp_http_comparison --features full
 ```
+
+## Releasing
+
+The release process (version bump, tag push, crates.io credentials) is documented in
+[docs/RELEASING.md](docs/RELEASING.md).
 
 ## License
 
