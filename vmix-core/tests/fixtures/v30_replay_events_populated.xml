@@ -1,0 +1,30 @@
+<events>
+  <list number="1" name="List 1">
+    <event>
+      <inPoint>17:03:03.00</inPoint>
+      <outPoint>17:03:19.35</outPoint>
+      <description>-</description>
+      <description>-</description>
+      <description>Air Balloons</description>
+      <selectedAngles>False</selectedAngles>
+      <selectedAngles>False</selectedAngles>
+      <selectedAngles>True</selectedAngles>
+      <id>2</id>
+      <speed>-1</speed>
+    </event>
+    <event>
+      <inPoint>02:10:20.75</inPoint>
+      <outPoint>02:10:21.55</outPoint>
+      <description>-</description>
+      <description>-</description>
+      <description>-</description>
+      <selectedAngles>False</selectedAngles>
+      <selectedAngles>True</selectedAngles>
+      <selectedAngles>False</selectedAngles>
+      <id>0</id>
+      <speed>50</speed>
+    </event>
+  </list>
+  <list number="2" name="" />
+  <list number="3" name="" />
+</events>

@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 use serde::{Deserialize, Serialize};
 
 /// Help revision the committed catalog was generated from.
-pub const HELP_VERSION: u32 = 29;
+pub const HELP_VERSION: u32 = 30;
 
 /// Raw catalog JSON (`Name` / `Description` / `Parameters`), same shape as vmix-utility.
 pub const JSON: &str = include_str!("../assets/shortcuts.json");
@@ -381,10 +381,10 @@ mod tests {
     }
 
     #[test]
-    fn embedded_catalog_contains_help29_overlay_and_stinger_ranges() {
+    fn embedded_catalog_contains_help30_overlay_and_stinger_ranges() {
         assert!(
-            all().len() > 700,
-            "help29 catalog should be hundreds of functions"
+            all().len() > 800,
+            "help30 catalog should be hundreds of functions"
         );
         for name in [
             "Cut",
@@ -427,7 +427,7 @@ mod tests {
             find("PreviewOverlayInput1").unwrap().parameters,
             vec![Parameter::Input]
         );
-        assert_eq!(HELP_VERSION, 29);
+        assert_eq!(HELP_VERSION, 30);
         assert_eq!(find("Fade").unwrap().category, "Transition");
         assert_eq!(find("KeyPress").unwrap().category, "General");
         assert_eq!(find("Audio").unwrap().category, "Audio");
@@ -436,5 +436,63 @@ mod tests {
             "every catalog entry should have a category"
         );
         assert_eq!(categories(), CATEGORIES.to_vec());
+    }
+
+    #[test]
+    fn embedded_catalog_contains_v30_additions() {
+        // Outputs 5-8 (v30 doubled the output count).
+        for name in ["SetOutput5", "SetOutput6", "SetOutput7", "SetOutput8"] {
+            let shortcut = find(name).unwrap_or_else(|| panic!("missing {name}"));
+            assert_eq!(shortcut.category, "Output");
+            // Value, Input, Mix — same shape as SetOutput2..4
+            // (the reference has no SetOutput1 entry).
+            assert_eq!(
+                shortcut.parameters,
+                vec![Parameter::Value, Parameter::Input, Parameter::Mix]
+            );
+        }
+
+        // Replay channels A-D now cover 16 cameras (was 8).
+        for channel in ["A", "B", "C", "D"] {
+            assert!(find(&format!("Replay{channel}Camera8")).is_some());
+            assert!(find(&format!("Replay{channel}Camera16")).is_some());
+            assert!(find(&format!("Replay{channel}Camera17")).is_none());
+        }
+        for name in [
+            "ReplaySelectEventsByID",
+            "ReplaySetEventCamerasByID",
+            "ReplaySetEventTextCameraByID",
+            "ReplayExportAllEvents",
+            "ReplayExportSelectedEvents",
+            "ReplayJumpFramesAcceleratedSlow",
+            "ReplayJumpFramesAcceleratedMedium",
+            "ReplayJumpFramesAcceleratedFast",
+            "ReplayMoveSelectedCameraSync",
+            "ReplayToggleLastEventCamera16",
+            "ReplayToggleSelectedEventCamera16",
+            "ReplaySelectEvents20",
+        ] {
+            let shortcut = find(name).unwrap_or_else(|| panic!("missing {name}"));
+            assert_eq!(shortcut.category, "Replay");
+        }
+
+        // Non-replay additions that shipped with v30.
+        for name in [
+            "OMTPreviewOn",
+            "OMTPreviewOff",
+            "SetMasterGain",
+            "SetBusAGain",
+            "SetBusGGain",
+            "ColorCorrectionAuto",
+            "ColorCorrectionReset",
+            "ListItemToggleHighlighted",
+            "SetLayerDynamic",
+            "SetColour",
+            "SetTextColor",
+            "SetProductionClock1Type",
+            "ZoomSelectParticipantByCurrentName",
+        ] {
+            assert!(find(name).is_some(), "missing {name}");
+        }
     }
 }

@@ -53,6 +53,18 @@ async fn main() -> Result<()> {
                     RecvCommand::XMLTEXT(text) => {
                         println!("📝 XMLTEXT: {:?}", text)
                     }
+                    RecvCommand::REPLAYXML(xml) => {
+                        println!("🎞️  REPLAYXML: (length: {} chars)", xml.body.len())
+                    }
+                    RecvCommand::REPLAYXMLTEXT(text) => {
+                        println!("🎞️  REPLAYXMLTEXT: {:?}", text)
+                    }
+                    RecvCommand::REPLAYEVENTSXML(xml) => {
+                        println!("🎞️  REPLAYEVENTSXML: (length: {} chars)", xml.body.len())
+                    }
+                    RecvCommand::REPLAYEVENTSXMLTEXT(text) => {
+                        println!("🎞️  REPLAYEVENTSXMLTEXT: {:?}", text)
+                    }
                     RecvCommand::SUBSCRIBE(subbed) => {
                         println!("🔔 SUBSCRIBED: {:?}", subbed)
                     }
@@ -119,6 +131,8 @@ Commands you can try:
   - 'xml'     : Get vMix state
   - 'tally'   : Get tally data  
   - 'version' : Get vMix version
+  - 'replay'  : Get Replay session XML (vMix 30+)
+  - 'replayevents' : Get Replay events XML (vMix 30+)
   - 'cut'     : Execute cut transition
   - 'quit'    : Exit application
   - Or type any raw vMix command
@@ -145,6 +159,8 @@ Type commands and press Enter, or Ctrl+C to exit:\n"
                         "xml" => SendCommand::XML,
                         "tally" => SendCommand::TALLY,
                         "version" => SendCommand::VERSION,
+                        "replay" => SendCommand::REPLAYXML,
+                        "replayevents" => SendCommand::REPLAYEVENTSXML,
                         "cut" => SendCommand::FUNCTION("Cut".to_string(), None),
                         "fade" => SendCommand::FUNCTION("Fade".to_string(), None),
                         _ => {

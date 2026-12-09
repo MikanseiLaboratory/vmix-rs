@@ -93,6 +93,13 @@ impl Drop for VmixApi {
 }
 
 impl VmixApi {
+    /// Connect to vMix and spawn the reader/writer threads.
+    ///
+    /// vMix 30 sends `VERSION OK <version>` immediately after the connection
+    /// is established. That greeting arrives through
+    /// [`Self::try_receive_command`] as [`RecvCommand::VERSION`] before the
+    /// response to the first command you send, so readers must tolerate an
+    /// unsolicited event.
     pub fn new(remote: SocketAddr, timeout: Duration) -> Result<Self> {
         // Connect with proper error handling
         let stream = TcpStream::connect_timeout(&remote, timeout)
@@ -263,6 +270,36 @@ impl VmixApi {
     /// Gracefully disconnect from vMix
     pub fn disconnect(&self) -> Result<()> {
         self.send_command(SendCommand::QUIT)
+    }
+
+    /// Request the current Replay session XML (`REPLAYXML`, vMix 30+)
+    ///
+    /// The answer arrives as [`RecvCommand::REPLAYXML`]. On vMix 30 the
+    /// connection greets with `VERSION`, so drain that event first.
+    pub fn request_replay_xml(&self) -> Result<()> {
+        self.send_command(SendCommand::REPLAYXML)
+    }
+
+    /// Request a single Replay XML value by XPath (`REPLAYXMLTEXT`, vMix 30+)
+    ///
+    /// Example: `replay/@channelMode`
+    pub fn request_replay_xml_text(&self, xpath: &str) -> Result<()> {
+        self.send_command(SendCommand::REPLAYXMLTEXT(xpath.to_string()))
+    }
+
+    /// Request the Replay events XML (`REPLAYEVENTSXML`, vMix 30+)
+    ///
+    /// The answer arrives as [`RecvCommand::REPLAYEVENTSXML`].
+    pub fn request_replay_events_xml(&self) -> Result<()> {
+        self.send_command(SendCommand::REPLAYEVENTSXML)
+    }
+
+    /// Request a single Replay events XML value by XPath
+    /// (`REPLAYEVENTSXMLTEXT`, vMix 30+)
+    ///
+    /// Example: `events/list[1]/@name`
+    pub fn request_replay_events_xml_text(&self, xpath: &str) -> Result<()> {
+        self.send_command(SendCommand::REPLAYEVENTSXMLTEXT(xpath.to_string()))
     }
 
     /// Check if the connection is still alive
